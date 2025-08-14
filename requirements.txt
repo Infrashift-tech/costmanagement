@@ -1,0 +1,11 @@
+fastapi
+ fastapi[standard]
+ sqlmodel
+ asyncpg
+ pydantic_settings
+ passlib
+ pyjwt
+ greenlet
+ bcrypt
+ alembic
+ requests

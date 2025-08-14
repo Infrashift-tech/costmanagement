@@ -1,0 +1,20 @@
+from fastapi import FastAPI
+from src.middleware import register_middleware
+from src.errors import register_all_exceptions
+from src.auth.routes import auth_router
+
+version = "v1"
+
+app = FastAPI(
+    title="Cloud OPS FastAPI",
+    description="Cloud OPS FastAPI",
+    version="1.0.0",
+)
+
+register_middleware(app)
+register_all_exceptions(app)
+app.include_router(auth_router, prefix="/auth", tags=["Authentication"])
+
+@app.get("/")
+def test_route():
+    return {"message": "Hello World"}
