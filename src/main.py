@@ -13,7 +13,7 @@ app = FastAPI(
 
 register_middleware(app)
 register_all_exceptions(app)
-app.include_router(auth_router, prefix="/auth", tags=["Authentication"])
+app.include_router(auth_router, prefix="/api", tags=["Authentication"])
 
 @app.get("/")
 def test_route():

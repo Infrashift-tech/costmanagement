@@ -16,26 +16,36 @@ class AuthService:
         result = await session.execute(statement)
         return result.first()
 
+    async def validate_credentials(self, email: str, password: str, session: AsyncSession):
+        statement = select(User).where(User.email == email and User.password == password)
+        result = await session.execute(statement)
+        return result.first()
+
     async def is_user_exist(self, email: str, session: AsyncSession):
         user = await self.get_user_by_email(email, session)
         return user is not None
 
     async def create_user(self, user: User, session: AsyncSession):
-        if not user:
-            user = User(
-                id=uuid.uuid4(),
-                email=user_email,
-                passsword=password,
-                firstname=first_name,
-                lastname=last_name,
-                organization=0,
-                image="",
-                provider='CREDENTIALS',
-            )
-            session.add(user)
-            await session.commit()
+        try:
+            if user:
+                user = User(
+                    id=uuid.uuid4(),
+                    email=user.email,
+                    passsword=user.password,
+                    firstname=user.firstname,
+                    lastname=user.lastname,
+                    organization=0,
+                    image="",
+                    provider='CREDENTIALS',
+                    role=UserRole.ADMIN.value
+                )
+                session.add(user)
+                await session.commit()
 
-        return user
+            return user
+        except Exception as e:
+            raise
+
 
     async def update_user(self, user: User, data: dict, session: AsyncSession):
         for key, value in data.items():
