@@ -6,6 +6,8 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_SECRET: str
     REDIRECT_URI: str
     SECRET_KEY: str
+    BCRYPT_SALT_ROUND: int
+    LOG_LEVEL: str
     model_config = SettingsConfigDict(
         env_file=".env",
         extra="ignore"

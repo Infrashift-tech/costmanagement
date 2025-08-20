@@ -1,11 +1,12 @@
 from sqlmodel.ext.asyncio.session import AsyncSession
-from sqlmodel import select
+from sqlmodel import select, and_
 from src.db.user import User
 import httpx
 from fastapi import HTTPException
 from starlette.status import HTTP_400_BAD_REQUEST
 from src.config import Config
 from utils.globals import UserRole
+from src.helper.hash import PasswordHasher
 import jwt
 import uuid
 
@@ -14,12 +15,15 @@ class AuthService:
     async def get_user_by_email(self, email: str, session: AsyncSession):
         statement = select(User).where(User.email == email)
         result = await session.execute(statement)
-        return result.first()
+        return result.scalars().first()
 
-    async def validate_credentials(self, email: str, password: str, session: AsyncSession):
-        statement = select(User).where(User.email == email and User.password == password)
+    async def validate_credentials(self, user: User, session: AsyncSession):
+        password_hash = PasswordHasher()
+        pwd_hash = password_hash.hash_password(user.password)
+        statement = select(User).where(User.email == user.email)
+        # statement = select(User).where(and_(User.email == user.email)), User.password == pwd_hash))
         result = await session.execute(statement)
-        return result.first()
+        return result.scalars().first()
 
     async def is_user_exist(self, email: str, session: AsyncSession):
         user = await self.get_user_by_email(email, session)
@@ -28,10 +32,12 @@ class AuthService:
     async def create_user(self, user: User, session: AsyncSession):
         try:
             if user:
+                password_hash = PasswordHasher()
+                pwd_hash = password_hash.hash_password(user.password)
                 user = User(
                     id=uuid.uuid4(),
                     email=user.email,
-                    passsword=user.password,
+                    passsword=pwd_hash,
                     firstname=user.firstname,
                     lastname=user.lastname,
                     organization=0,

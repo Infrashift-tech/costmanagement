@@ -17,4 +17,4 @@ app.include_router(auth_router, prefix="/api", tags=["Authentication"])
 
 @app.get("/")
 def test_route():
-    return {"message": "Hello World"}
+    return {"message": "server up and running !!"}

@@ -30,11 +30,14 @@ async def create_user(user: User, session: sessionInstance):
 
 @auth_router.post("/login")
 async def login(user: User, session: sessionInstance):
-    user = await auth_service.validate_credentials(user, session)
-    if(user):
+    res = await auth_service.validate_credentials(user, session)
+    if(res):
         accessToken = auth_service.create_access_token(user.email)
-        refreshToken = auth_service.create_refresh_token(user_email)
-        return JSONResponse(content={ "accessToken": accessToken, "refreshToken": refreshToken, "user": user }, status_code=status.HTTP_200_OK)
+        refreshToken = auth_service.create_refresh_token(user.email)
+        user_data = {
+            "email": user.email,
+        }
+        return JSONResponse(content={ "accessToken": accessToken, "refreshToken": refreshToken, "user": user_data }, status_code=status.HTTP_200_OK)
     return JSONResponse(content={"message": "Invalid credentials"}, status_code=status.HTTP_400_BAD_REQUEST)
 
 @auth_router.get("/google")
