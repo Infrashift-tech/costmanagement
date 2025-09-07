@@ -9,3 +9,6 @@ fastapi
  bcrypt
  alembic
  requests
+ azure-identity
+ azure-mgmt-resource
+ aiohttp

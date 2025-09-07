@@ -1,13 +1,15 @@
 
 import logging
+import uuid
 from typing import List, Optional
 
 from azure.identity.aio import ClientSecretCredential
 from azure.mgmt.resource.subscriptions.aio import SubscriptionClient
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import SQLAlchemyError
-
-from src.db.models import Subscription  # Define this model in your db/models.py
+from src.model.userorganizationmodel import TenantConfigurationModel
+from src.db.tenant import Tenant
+from src.db.subscription import Subscription  # Define this model in your db/models.py
 
 logger = logging.getLogger("azure.subscription")
 logger.setLevel(logging.INFO)
@@ -18,36 +20,60 @@ class AzureSubscriptionService:
 
     async def fetch_and_save_subscriptions(
         self,
-        tenant_id: str,
-        client_id: str,
-        client_secret: str,
-        user_email: str
+        tenant: TenantConfigurationModel,
+        org_id: str
     ) -> List[dict]:
         try:
             # Authenticate with Azure
             credential = ClientSecretCredential(
-                tenant_id=tenant_id,
-                client_id=client_id,
-                client_secret=client_secret
+                tenant_id=tenant.tenant_id,
+                client_id=tenant.client_id,
+                client_secret=tenant.client_secret
             )
             sub_client = SubscriptionClient(credential)
-            subscriptions = []
-            async for sub in sub_client.subscriptions.list():
-                sub_data = {
-                    "subscription_id": sub.subscription_id,
-                    "display_name": sub.display_name,
-                    "state": sub.state.value,
-                    "user_email": user_email
-                }
-                subscriptions.append(sub_data)
-                # Save to DB
-                await self._save_subscription(sub_data)
-            await credential.close()
-            await sub_client.close()
-            logger.info(f"Fetched and saved {len(subscriptions)} subscriptions for {user_email}")
-            return subscriptions
+            if sub_client is not None:
+                tenant_id = await self._save_tenant(tenant, org_id)
+                if tenant_id:
+                    subscriptions = []
+                    async for sub in sub_client.subscriptions.list():
+                        sub_data = {
+                            "subscription_id": sub.subscription_id,
+                            "display_name": sub.display_name,
+                            "state": sub.state.value,
+                            "user_email": user_email
+                        }
+                        subscriptions.append(sub_data)
+                        # Save to DB
+                        await self._save_subscription(sub_data)
+                    await credential.close()
+                    await sub_client.close()
+                    logger.info(f"Fetched and saved {len(subscriptions)} subscriptions for {user_email}")
+                    return subscriptions
+                else:
+                    logger.error(f"Error saving tenant: {e}", exc_info=True)
+                    raise
+            else:
+                logger.error(f"Invalid tenant details: {e}", exc_info=True)
+                raise
         except Exception as e:
             logger.error(f"Failed to fetch Azure subscriptions: {e}", exc_info=True)
+            raise
+
+    async def _save_tenant(self, tenant: TenantConfigurationModel, org_id: str) -> uuid.UUID:
+        try:
+            tenant = Tenant(
+                tenant_id=tenant.tenant_id,
+                client_id=tenant.client_id,
+                client_secret=tenant.client_secret,
+                orgnizationid = org_id
+            )
+            self.session.add(subscription)
+            await self.session.commit()
+            await self.session.refresh(subscription)
+            return subscription.id
+        except SQLAlchemyError as db_err:
+            await self.session.rollback()
+            logger.error(f"DB error saving subscription: {db_err}", exc_info=True)
             raise
 
     async def _save_subscription(self, sub_data: dict):

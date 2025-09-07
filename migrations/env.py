@@ -8,7 +8,9 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 import src.db.user  # Import your models
 import src.db.subscription  # Import your models
 import src.db.organization  # Import your models
+import src.db.userorganization  # Import your models
 import src.db.usersubscription  # Import your models
+import src.db.tenant  # Import your models
 from sqlmodel import SQLModel
 from src.config import Config
 

@@ -1,6 +1,7 @@
 from sqlmodel.ext.asyncio.session import AsyncSession
 from sqlmodel import select, and_
 from src.db.user import User
+from src.db.userorganization import UserOrganization
 import httpx
 from fastapi import HTTPException
 from starlette.status import HTTP_400_BAD_REQUEST
@@ -13,9 +14,14 @@ import uuid
 class AuthService:
 
     async def get_user_by_email(self, email: str, session: AsyncSession):
-        statement = select(User).where(User.email == email)
+        # statement = select(User).where(User.email == email)
+        # result = await session.execute(statement)
+        # return result.scalars().first()
+        statement = (select(User.id, User.email, UserOrganization.organization_id.label("organization_id"))
+        .join(UserOrganization, User.id == UserOrganization.user_id, isouter=True)
+        .where(User.email == email))
         result = await session.execute(statement)
-        return result.scalars().first()
+        return result.first()
 
     async def validate_credentials(self, user: User, session: AsyncSession):
         password_hash = PasswordHasher()
@@ -47,7 +53,7 @@ class AuthService:
                 )
                 session.add(user)
                 await session.commit()
-
+                await session.refresh(user)
             return user
         except Exception as e:
             raise
@@ -80,6 +86,7 @@ class AuthService:
         token_data = await self.exchange_code_for_token(code)
         user_info = await self.get_user_info(token_data['access_token'])
         
+        user_id = None
         user_email = user_info['email']
         user = await self.get_user_by_email(user_email, session)
 
@@ -93,9 +100,11 @@ class AuthService:
             )
             session.add(user)
             await session.commit()
+            await session.refresh(user)
+            user_id = user.id
 
-        access_token = self.create_access_token(user_email)
-        refresh_token = self.create_refresh_token(user_email)
+        access_token = self.create_access_token(user_email, user_id)
+        refresh_token = self.create_refresh_token(user_email, user_id)
 
         return access_token, refresh_token
 
@@ -124,12 +133,12 @@ class AuthService:
                 raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail="Error fetching user info")
             return response.json()
 
-    def create_access_token(self, email: str):
-        payload = {"sub": email}
+    def create_access_token(self, email: str, user_id: str):
+        payload = {"sub": email, "uId": str(user_id)}
         token = jwt.encode(payload, Config.SECRET_KEY, algorithm="HS256")
         return token
 
-    def create_refresh_token(self, email: str):
-        payload = {"sub": email}
+    def create_refresh_token(self, email: str, user_id: str):
+        payload = {"sub": email, "uId": str(user_id)}
         token = jwt.encode(payload, Config.SECRET_KEY, algorithm="HS256")
         return token

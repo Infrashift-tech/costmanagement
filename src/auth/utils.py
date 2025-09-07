@@ -1,8 +1,9 @@
 from fastapi import HTTPException
 from fastapi.security import OAuth2PasswordBearer
+import jwt
 import requests
 from src.config import Config
-from src.db.models import User
+from src.db.user import User
 from sqlalchemy.ext.asyncio import AsyncSession
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login")
@@ -32,3 +33,12 @@ async def create_or_update_user(user_info: dict, session: AsyncSession):
         await session.commit()
     
     return user
+
+def decode_token(token: str):
+    try:
+        payload = jwt.decode(token, Config.SECRET_KEY, algorithms=["HS256"])
+        return payload
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=HTTP_401_UNAUTHORIZED, detail="Token has expired")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=HTTP_401_UNAUTHORIZED, detail="Invalid token")

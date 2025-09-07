@@ -1,8 +1,12 @@
 from fastapi import APIRouter, status, Response, Depends, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from src.config import Config
+from src.model.userorganizationmodel import UserOrganizationModel, TenantConfigurationModel
 from src.db.main import sessionInstance
+from src.auth.dependencies import current_user_data
 from src.auth.service import AuthService
+from src.api.organization import OrganizationService
+from src.api.subscriptionservice import AzureSubscriptionService
 from src.db.user import User
 from httpx import AsyncClient
 
@@ -23,17 +27,50 @@ async def create_user(user: User, session: sessionInstance):
         if not user_data:
             # Create a new user in the database (you may want to create a user model for this)
             user = await auth_service.create_user(user, session)
-            return JSONResponse(content={"message": "User created successfully."}, status_code=status.HTTP_201_CREATED)
+            if user is not None:
+                accessToken = auth_service.create_access_token(user.email, user.id)
+                refreshToken = auth_service.create_refresh_token(user.email, user.id)
+                user_data = {
+                    "email": user.email,
+                }
+                return JSONResponse(content={"message": "User created successfully.", "accessToken": accessToken, "refreshToken": refreshToken, "user": user_data }, status_code=status.HTTP_201_CREATED)
+            else:
+                return JSONResponse(content={"message": "Error creating user."}, status_code=status.HTTP_400_BAD_REQUEST)
         return JSONResponse(content={"message": "User already exists."}, status_code=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
-        return JSONResponse(content={"message": f"User already exists. {e}"}, status_code=status.HTTP_400_BAD_REQUEST)
+        return JSONResponse(content={"message": f"Error creating user. {e}"}, status_code=status.HTTP_400_BAD_REQUEST)
+
+@auth_router.post("/saveuserorganization")
+async def create_user_organization(org: UserOrganizationModel, session: sessionInstance, user: current_user_data):
+    org_service = OrganizationService(session)
+    #org.uid = user.id
+    is_org_exists = await org_service.is_organization_exist(org.organization, session)
+    try:
+        if not is_org_exists:
+            # Create a new user in the database (you may want to create a user model for this)
+            res = await org_service.save_organization_user(org.organization, org.name, org.provider, user)
+            return JSONResponse(content={"message": "Organization created successfully."}, status_code=status.HTTP_201_CREATED)
+        return JSONResponse(content={"message": "Organization already exists."}, status_code=status.HTTP_400_BAD_REQUEST)
+    except Exception as e:
+        return JSONResponse(content={"message": f"Error creating orgnization. {e}"}, status_code=status.HTTP_400_BAD_REQUEST)
+
+@auth_router.post("/savetenantdetails")
+async def save_user_account(tenant: TenantConfigurationModel, session: sessionInstance, user: current_user_data):
+    azsub_service = AzureSubscriptionService(session)
+    #org.uid = user.id
+    # is_org_exists = await org_service.is_organization_exist(org.organization, session)
+    try:
+        res = await azsub_service.fetch_and_save_subscriptions(tenant, user.id)
+        return JSONResponse(content={"message": "Organization created successfully."}, status_code=status.HTTP_201_CREATED)
+    except Exception as e:
+        return JSONResponse(content={"message": f"Error creating orgnization. {e}"}, status_code=status.HTTP_400_BAD_REQUEST)
 
 @auth_router.post("/login")
 async def login(user: User, session: sessionInstance):
     res = await auth_service.validate_credentials(user, session)
     if(res):
-        accessToken = auth_service.create_access_token(user.email)
-        refreshToken = auth_service.create_refresh_token(user.email)
+        accessToken = auth_service.create_access_token(user.email, res.id)
+        refreshToken = auth_service.create_refresh_token(user.email, res.id)
         user_data = {
             "email": user.email,
         }
