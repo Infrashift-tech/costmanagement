@@ -18,7 +18,7 @@ class Tenant(SQLModel, table=True):
             default=uuid.uuid4
         )
     )
-    orgnizationid: str  = Field(default="")
+    orgnizationid: uuid.UUID = Field(default="")
     client_id: str = Column(String, unique=True, index=True)
     client_secret: str = Column(String)
     tenant_id: str = Column(String)

@@ -39,15 +39,16 @@ class AzureSubscriptionService:
                         sub_data = {
                             "subscription_id": sub.subscription_id,
                             "display_name": sub.display_name,
-                            "state": sub.state.value,
-                            "user_email": user_email
+                            "state": sub.state,
+                            "user_email": "",
+                            "orgnizationid": org_id
                         }
                         subscriptions.append(sub_data)
                         # Save to DB
                         await self._save_subscription(sub_data)
                     await credential.close()
                     await sub_client.close()
-                    logger.info(f"Fetched and saved {len(subscriptions)} subscriptions for {user_email}")
+                    logger.info(f"Fetched and saved {len(subscriptions)} subscriptions")
                     return subscriptions
                 else:
                     logger.error(f"Error saving tenant: {e}", exc_info=True)
@@ -67,10 +68,10 @@ class AzureSubscriptionService:
                 client_secret=tenant.client_secret,
                 orgnizationid = org_id
             )
-            self.session.add(subscription)
+            self.session.add(tenant)
             await self.session.commit()
-            await self.session.refresh(subscription)
-            return subscription.id
+            await self.session.refresh(tenant)
+            return tenant.id
         except SQLAlchemyError as db_err:
             await self.session.rollback()
             logger.error(f"DB error saving subscription: {db_err}", exc_info=True)
@@ -82,7 +83,8 @@ class AzureSubscriptionService:
                 subscription_id=sub_data["subscription_id"],
                 display_name=sub_data["display_name"],
                 state=sub_data["state"],
-                user_email=sub_data["user_email"]
+                user_email=sub_data["user_email"],
+                orgnizationid=sub_data["orgnizationid"]
             )
             self.session.add(subscription)
             await self.session.commit()

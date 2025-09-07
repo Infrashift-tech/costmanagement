@@ -23,8 +23,8 @@ class Subscription(SQLModel, table=True):
     subscription_id: str = Column(String, unique=True, index=True)
     display_name: str = Column(String)
     state: str = Column(String)
-    user_email: str = Column(String)
-    orgnizationid: str  = Field(default="")
+    user_email: str = Field(default="")
+    orgnizationid: uuid.UUID  = Field(default="")
     status: int = Field(default=1)
 
     def __repr__(self):
