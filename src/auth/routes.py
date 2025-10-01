@@ -1,15 +1,17 @@
 from fastapi import APIRouter, status, Response, Depends, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from src.config import Config
+from sqlmodel import select, and_
 from src.model.userorganizationmodel import UserOrganizationModel, TenantConfigurationModel
 from src.db.main import sessionInstance
+from src.db.userorganization import UserOrganization
+from src.db.tenant import Tenant
 from src.auth.dependencies import current_user_data
 from src.auth.service import AuthService
 from src.api.organization import OrganizationService
 from src.api.subscriptionservice import AzureSubscriptionService
 from src.db.user import User
 from httpx import AsyncClient
-
 auth_router = APIRouter()
 auth_service = AuthService()
 
@@ -76,6 +78,70 @@ async def login(user: User, session: sessionInstance):
         }
         return JSONResponse(content={ "accessToken": accessToken, "refreshToken": refreshToken, "user": user_data }, status_code=status.HTTP_200_OK)
     return JSONResponse(content={"message": "Invalid credentials"}, status_code=status.HTTP_400_BAD_REQUEST)
+
+# @auth_router.post("/CheckUser")
+# async def check_user(user: User, session: sessionInstance):
+#     db_user = await auth_service.get_user_by_email(user.email, session)
+#     print(db_user)
+#     if not db_user:
+#         return JSONResponse(
+#             content={"message": "User not found"},
+#             status_code=status.HTTP_404_NOT_FOUND
+#         )
+#     # Check if user has organization
+#     user_org = await session.execute(
+#         select(UserOrganization).where(UserOrganization.user_id == db_user.id)
+#     )
+#     org = user_org.scalars().first()
+#     print(org)
+#     has_organization = org is not None
+
+#     return JSONResponse(
+#         content={
+#             "data": {
+#                 "message": "User exists",
+#                 "user": {"email": db_user.email},
+#                 "hasOrganization": has_organization,
+#             }
+#         },
+#         status_code=status.HTTP_200_OK,
+#     )
+
+@auth_router.post("/CheckUser")
+async def check_user(user: User, session: sessionInstance):
+    db_user = await auth_service.get_user_by_email(user.email, session)
+    if not db_user:
+        return JSONResponse(
+            content={"message": "User not found"},
+            status_code=status.HTTP_404_NOT_FOUND
+        )
+
+    # Directly check organization from joined query
+    has_organization = db_user.organization_id is not None
+
+    # Check if tenant exists (only if org exists)
+    has_tenant = False
+    if has_organization:
+        tenant_query = await session.execute(
+            select(Tenant).where(Tenant.orgnizationid == db_user.organization_id)
+        )
+        tenant = tenant_query.scalars().first()
+        has_tenant = tenant is not None
+
+    return JSONResponse(
+        content={
+            "data": {
+                "message": "User exists",
+                "user": {"email": db_user.email},
+                "hasOrganization": has_organization,
+                "hasTenant": has_tenant,
+            }
+        },
+        status_code=status.HTTP_200_OK,
+    )
+
+
+
 
 @auth_router.get("/google")
 async def login_via_google():
