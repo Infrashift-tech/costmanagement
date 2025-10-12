@@ -1,4 +1,4 @@
-from fastapi import APIRouter, status, Response, Depends, Request
+from fastapi import APIRouter, status, Response, Depends, Request, BackgroundTasks
 from fastapi.responses import JSONResponse, RedirectResponse
 from src.config import Config
 from sqlmodel import select, and_
@@ -12,6 +12,25 @@ from src.api.organization import OrganizationService
 from src.api.subscriptionservice import AzureSubscriptionService
 from src.db.user import User
 from httpx import AsyncClient
+from pydantic import BaseModel
+import random
+from datetime import datetime, timedelta
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+
+class EmailVerificationRequest(BaseModel):
+    email: str
+    otp: str
+
+class ResendVerificationRequest(BaseModel):
+    email: str
+
+class SendVerificationRequest(BaseModel):
+    email: str
+
+# Store OTP and its expiry (in production, use Redis or database)
+otp_store = {}
 auth_router = APIRouter()
 auth_service = AuthService()
 
@@ -21,6 +40,171 @@ cookieOptions = {
     "samesite": "none",
     "domain": "localhost"  # Replace with your domain in production
 }
+
+def send_verification_email(email: str, otp: str):
+    """Send verification email with OTP"""
+    try:
+        sender_email = Config.SMTP_USER
+        sender_password = Config.SMTP_PASSWORD
+
+        # Create message container
+        message = MIMEMultipart("alternative")
+        message["From"] = sender_email
+        message["To"] = email
+        message["Subject"] = "Verify Your Email Address"
+
+        # Plain text version
+        text = f"""
+        Hello,
+
+        Your verification code is: {otp}
+
+        This code will expire in 30 minutes.
+
+        If you did not request this, please ignore this email.
+        """
+
+        # HTML version
+        html = f"""
+        <html>
+            <body>
+                <p>Hello,</p>
+                <p>Your verification code is: <b>{otp}</b></p>
+                <p>This code will expire in <b>30 minutes</b>.</p>
+                <p>If you did not request this, please ignore this email.</p>
+            </body>
+        </html>
+        """
+
+        # Attach both versions
+        part1 = MIMEText(text, "plain")
+        part2 = MIMEText(html, "html")
+        message.attach(part1)
+        message.attach(part2)
+
+        # Send email
+        with smtplib.SMTP(Config.SMTP_SERVER, Config.SMTP_PORT) as server:
+            server.starttls()
+            server.login(sender_email, sender_password)
+            server.send_message(message)
+
+        print(f"Verification email sent to {email}")
+
+    except Exception as e:
+        print(f"❌ Failed to send email: {str(e)}")
+        raise
+
+def generate_otp() -> str:
+    """Generate a 6-digit OTP"""
+    return ''.join(random.choices('0123456789', k=6))
+
+@auth_router.post("/verify-email")
+async def verify_email(request: EmailVerificationRequest):
+    email = request.email
+    user_otp = request.otp
+    
+    if email not in otp_store:
+        return JSONResponse(
+            content={"success": False, "message": "No verification code found for this email"},
+            status_code=status.HTTP_400_BAD_REQUEST
+        )
+    
+    stored_data = otp_store[email]
+    if datetime.now() > stored_data["expiry"]:
+        del otp_store[email]
+        return JSONResponse(
+            content={"success": False, "message": "Verification code has expired"},
+            status_code=status.HTTP_400_BAD_REQUEST
+        )
+    
+    if stored_data["otp"] != user_otp:
+        return JSONResponse(
+            content={"success": False, "message": "Invalid verification code"},
+            status_code=status.HTTP_400_BAD_REQUEST
+        )
+    
+    # Clear the OTP after successful verification
+    del otp_store[email]
+    
+    return JSONResponse(
+        content={
+            "data": {
+                "success": True,
+                "message": "Email verified successfully"
+                }
+        },
+        status_code=status.HTTP_200_OK
+    )
+
+
+@auth_router.post("/send-verification")
+async def send_verification(
+    request: SendVerificationRequest,
+    background_tasks: BackgroundTasks,
+    session: sessionInstance
+):
+    """Send initial verification email after user creation"""
+    email = request.email
+    
+    # Verify user exists
+    db_user = await auth_service.get_user_by_email(email, session)
+    if not db_user:
+        return JSONResponse(
+            content={"success": False, "message": "User not found"},
+            status_code=status.HTTP_404_NOT_FOUND
+        )
+    
+    # Generate new OTP
+    otp = generate_otp()
+    print(f"Generated OTP: {otp}")
+    expiry = datetime.now() + timedelta(minutes=30)
+    
+    # Store OTP with expiry
+    otp_store[email] = {
+        "otp": otp,
+        "expiry": expiry
+    }
+    
+    # Log OTP store contents for debugging
+    print("\n📧 OTP Store contents:")
+    for email_key, data in otp_store.items():
+        print(f"Email: {email_key}")
+        print(f"OTP: {data['otp']}")
+        print(f"Expiry: {data['expiry']}")
+        print("-" * 50)
+    
+    # Send email in background
+    background_tasks.add_task(send_verification_email, email, otp)
+    
+    return JSONResponse(
+        content={"success": True, "message": "Verification code sent successfully"},
+        status_code=status.HTTP_200_OK
+    )
+
+@auth_router.post("/resend-verification")
+async def resend_verification(
+    request: ResendVerificationRequest,
+    background_tasks: BackgroundTasks
+):
+    email = request.email
+    
+    # Generate new OTP
+    otp = generate_otp()
+    expiry = datetime.now() + timedelta(minutes=30)
+    
+    # Store OTP with expiry
+    otp_store[email] = {
+        "otp": otp,
+        "expiry": expiry
+    }
+    
+    # Send email in background
+    background_tasks.add_task(send_verification_email, email, otp)
+    
+    return JSONResponse(
+        content={"success": True, "message": "Verification code sent successfully"},
+        status_code=status.HTTP_200_OK
+    )
 
 @auth_router.post("/createuser")
 async def create_user(user: User, session: sessionInstance):
