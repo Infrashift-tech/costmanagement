@@ -43,13 +43,13 @@ class AuthService:
                 user = User(
                     id=uuid.uuid4(),
                     email=user.email,
-                    passsword=pwd_hash,
+                    password=pwd_hash,
                     firstname=user.firstname,
                     lastname=user.lastname,
                     organization=0,
                     image="",
                     provider='CREDENTIALS',
-                    role=UserRole.ADMIN.value
+                    role=user.role
                 )
                 session.add(user)
                 await session.commit()
@@ -57,7 +57,6 @@ class AuthService:
             return user
         except Exception as e:
             raise
-
 
     async def update_user(self, user: User, data: dict, session: AsyncSession):
         for key, value in data.items():

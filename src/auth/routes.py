@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
+from utils.globals import UserRole
 
 class EmailVerificationRequest(BaseModel):
     email: str
@@ -99,32 +100,65 @@ def generate_otp() -> str:
     return ''.join(random.choices('0123456789', k=6))
 
 @auth_router.post("/verify-email")
-async def verify_email(request: EmailVerificationRequest):
+# async def verify_email(request: EmailVerificationRequest):
+async def verify_email(request: EmailVerificationRequest, session: sessionInstance):
     email = request.email
     user_otp = request.otp
     
-    if email not in otp_store:
-        return JSONResponse(
+    # if email not in otp_store:
+    #     return JSONResponse(
+    #         content={"success": False, "message": "No verification code found for this email"},
+    #         status_code=status.HTTP_400_BAD_REQUEST
+    #     )
+
+
+    # Get user from database
+    statement = select(User).where(User.email == email)
+    result = await session.execute(statement)
+    user = result.scalars().first()
+    if not user or not user.otp:
+            return JSONResponse(
             content={"success": False, "message": "No verification code found for this email"},
             status_code=status.HTTP_400_BAD_REQUEST
         )
     
-    stored_data = otp_store[email]
-    if datetime.now() > stored_data["expiry"]:
-        del otp_store[email]
+    # stored_data = otp_store[email]
+    # if datetime.now() > stored_data["expiry"]:
+    #     del otp_store[email]
+    #     return JSONResponse(
+    #         content={"success": False, "message": "Verification code has expired"},
+    #         status_code=status.HTTP_400_BAD_REQUEST
+    #     )
+
+    
+    if datetime.now() > user.otp_expiry:
+        # Clear expired OTP
+        user.otp = None
+        user.otp_expiry = None
+        await session.commit()
         return JSONResponse(
-            content={"success": False, "message": "Verification code has expired"},
-            status_code=status.HTTP_400_BAD_REQUEST
+        content={"success": False, "message": "Verification code has expired"},
+        status_code=status.HTTP_400_BAD_REQUEST
         )
     
-    if stored_data["otp"] != user_otp:
+
+    # if stored_data["otp"] != user_otp:
+    if user.otp != user_otp:
         return JSONResponse(
             content={"success": False, "message": "Invalid verification code"},
             status_code=status.HTTP_400_BAD_REQUEST
         )
     
     # Clear the OTP after successful verification
-    del otp_store[email]
+    # del otp_store[email]
+
+
+    # Mark email as verified and clear OTP
+    user.email_verified = True
+    user.otp = None
+    user.otp_expiry = None
+    await session.commit()
+
     
     return JSONResponse(
         content={
@@ -147,31 +181,58 @@ async def send_verification(
     email = request.email
     
     # Verify user exists
-    db_user = await auth_service.get_user_by_email(email, session)
-    if not db_user:
+    # db_user = await auth_service.get_user_by_email(email, session)
+    # if not db_user:
+    #     return JSONResponse(
+    #         content={"success": False, "message": "User not found"},
+    #         status_code=status.HTTP_404_NOT_FOUND
+    #     )
+    
+
+    # Get user from database
+    statement = select(User).where(User.email == email)
+    result = await session.execute(statement)
+    user = result.scalars().first()
+    if not user:
         return JSONResponse(
             content={"success": False, "message": "User not found"},
             status_code=status.HTTP_404_NOT_FOUND
         )
     
+
     # Generate new OTP
     otp = generate_otp()
     print(f"Generated OTP: {otp}")
     expiry = datetime.now() + timedelta(minutes=30)
     
     # Store OTP with expiry
-    otp_store[email] = {
-        "otp": otp,
-        "expiry": expiry
-    }
+    # otp_store[email] = {
+    #     "otp": otp,
+    #     "expiry": expiry
+    # }
     
+    # Store OTP in database
+    user.otp = otp
+    user.otp_expiry = expiry
+    await session.commit()
+
+
     # Log OTP store contents for debugging
-    print("\n📧 OTP Store contents:")
-    for email_key, data in otp_store.items():
-        print(f"Email: {email_key}")
-        print(f"OTP: {data['otp']}")
-        print(f"Expiry: {data['expiry']}")
-        print("-" * 50)
+    # print("\n📧 OTP Store contents:")
+    # for email_key, data in otp_store.items():
+    #     print(f"Email: {email_key}")
+    #     print(f"OTP: {data['otp']}")
+    #     print(f"Expiry: {data['expiry']}")
+    #     print("-" * 50)
+
+
+    # Log OTP details for debugging
+    print("\n📧 OTP Details:")
+    print(f"Email: {email}")
+    print(f"OTP: {otp}")
+    print(f"Expiry: {expiry}")
+    print("-" * 50)
+
     
     # Send email in background
     background_tasks.add_task(send_verification_email, email, otp)
@@ -184,20 +245,46 @@ async def send_verification(
 @auth_router.post("/resend-verification")
 async def resend_verification(
     request: ResendVerificationRequest,
-    background_tasks: BackgroundTasks
+    # background_tasks: BackgroundTasks
+    background_tasks: BackgroundTasks,
+    session: sessionInstance
 ):
     email = request.email
+
+    # Get user from database
+    statement = select(User).where(User.email == email)
+    result = await session.execute(statement)
+    user = result.scalars().first()
+    
+    if not user:
+        return JSONResponse(
+            content={"success": False, "message": "User not found"},
+            status_code=status.HTTP_404_NOT_FOUND
+        )
+    
+    if user.email_verified:
+        return JSONResponse(
+            content={"success": False, "message": "Email is already verified"},
+            status_code=status.HTTP_400_BAD_REQUEST
+        )
     
     # Generate new OTP
     otp = generate_otp()
     expiry = datetime.now() + timedelta(minutes=30)
     
     # Store OTP with expiry
-    otp_store[email] = {
-        "otp": otp,
-        "expiry": expiry
-    }
+    # otp_store[email] = {
+    #     "otp": otp,
+    #     "expiry": expiry
+    # }
     
+
+    # Store OTP in database
+    user.otp = otp
+    user.otp_expiry = expiry
+    await session.commit()
+
+
     # Send email in background
     background_tasks.add_task(send_verification_email, email, otp)
     
@@ -206,12 +293,116 @@ async def resend_verification(
         status_code=status.HTTP_200_OK
     )
 
+@auth_router.get("/listusers")
+async def list_users(createdBy: str, session: sessionInstance):
+    try:
+        print(f"Fetching users for creator: {createdBy}")
+        
+        # Get the creator's organization
+        statement = select(User).where(User.email == createdBy)
+        creator_result = await session.execute(statement)
+        creator = creator_result.scalars().first()
+        
+        if not creator:
+            print(f"Creator not found: {createdBy}")
+            return JSONResponse(
+                content={"users": []},  # Return empty array instead of error
+                status_code=status.HTTP_200_OK
+            )
+
+        print(f"Found creator's organization: {creator.organizationId}")
+
+        # Query users from the same organization
+        query = select(User).where(User.organizationId == creator.organizationId)
+        result = await session.execute(query)
+        users = result.scalars().all()
+        
+        print(f"Found {len(list(users)) if users else 0} users")
+        
+        # Format user data for response
+        user_list = [{
+            "id": str(user.id),  # Convert UUID to string
+            "email": user.email,
+            "firstname": user.firstname or "",
+            "lastname": user.lastname or "",
+            "role": user.role if user.role in ["Admin", "Editor", "Reader"] else "Reader",
+            "status": "Active",  # Default to Active as per frontend logic
+            "provider": user.provider.value if user.provider else None,
+            "organizationId": user.organizationId or "",
+            "image": user.image or None,
+            "email_verified": bool(user.email_verified)  # Ensure boolean type
+        } for user in users]
+        
+        print("Sending response with users:", user_list)
+        
+        # Always return with users key, even if empty
+        return JSONResponse(
+            content={"data": user_list},
+            status_code=status.HTTP_200_OK
+        )
+        
+    except Exception as e:
+        print(f"Error fetching users: {str(e)}")
+        return JSONResponse(
+            content={"message": f"Error fetching users: {str(e)}"},
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
+        )
+
+# @auth_router.get("/listusers")
+# async def list_users(createdBy: str = Query(...), session: sessionInstance = Depends()):
+#     """
+#     Fetch all users belonging to the same organization as the logged-in user.
+#     """
+#     try:
+#         # Get logged-in user by email
+#         result = await session.execute(select(User).where(User.email == createdBy))
+#         creator = result.scalars().first()
+
+#         if not creator:
+#             return JSONResponse(
+#                 content={"message": "Creator not found"},
+#                 status_code=status.HTTP_404_NOT_FOUND
+#             )
+
+#         # Fetch users from same organization
+#         users_query = await session.execute(
+#             select(User).where(User.organizationId == creator.organizationId)
+#         )
+#         users = users_query.scalars().all()
+
+#         # Build response
+#         response_data = [
+#             {
+#                 "id": str(u.id),
+#                 "email": u.email,
+#                 "firstName": u.firstname,
+#                 "lastName": u.lastname,
+#                 "role": u.role,
+#                 "status": u.status,
+#                 "provider": u.provider.value if u.provider else None,
+#                 "organizationId": u.organizationId,
+#                 "image": u.image,
+#                 "email_verified": u.email_verified,
+#             }
+#             for u in users
+#         ]
+
+#         return JSONResponse(content=response_data, status_code=status.HTTP_200_OK)
+
+#     except Exception as e:
+#         print(f"Error fetching users: {e}")
+#         return JSONResponse(
+#             content={"message": "Error fetching users"},
+#             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
+#         )
+
 @auth_router.post("/createuser")
 async def create_user(user: User, session: sessionInstance):
     user_data = await auth_service.get_user_by_email(user.email, session)
     try:
         if not user_data:
             # Create a new user in the database (you may want to create a user model for this)
+            user.role = UserRole.ADMIN.value
             user = await auth_service.create_user(user, session)
             if user is not None:
                 accessToken = auth_service.create_access_token(user.email, user.id)
@@ -225,6 +416,22 @@ async def create_user(user: User, session: sessionInstance):
         return JSONResponse(content={"message": "User already exists."}, status_code=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         return JSONResponse(content={"message": f"Error creating user. {e}"}, status_code=status.HTTP_400_BAD_REQUEST)
+    
+@auth_router.post("/addusers")
+async def add_user(user: User, session: sessionInstance):
+    user_data = await auth_service.get_user_by_email(user.email, session)
+    try:
+        if not user_data:
+            # Create a new user in the database (you may want to create a user model for this)
+            user = await auth_service.create_user(user, session)
+            return JSONResponse(content={"message": "User created successfully.","user": user_data }, status_code=status.HTTP_201_CREATED)
+        else:
+            return JSONResponse(content={"message": "Error creating user."}, status_code=status.HTTP_400_BAD_REQUEST)
+        return JSONResponse(content={"message": "User already exists."}, status_code=status.HTTP_400_BAD_REQUEST)
+    except Exception as e:
+        return JSONResponse(content={"message": f"Error creating user. {e}"}, status_code=status.HTTP_400_BAD_REQUEST)
+    
+
 
 @auth_router.post("/saveuserorganization")
 async def create_user_organization(org: UserOrganizationModel, session: sessionInstance, user: current_user_data):
@@ -323,7 +530,6 @@ async def check_user(user: User, session: sessionInstance):
         },
         status_code=status.HTTP_200_OK,
     )
-
 
 
 

@@ -35,6 +35,9 @@ class User(SQLModel, table=True):
     provider: ProviderEnum = Field(sa_column=Column(pg.ENUM(ProviderEnum)))
     refreshToken: Optional[str] = Field(exclude=True)
     status: int = Field(default=1)
+    otp: Optional[str] = Field(default=None)
+    otp_expiry: Optional[datetime] = Field(sa_column=Column(pg.TIMESTAMP, nullable=True))
+    email_verified: bool = Field(default=False)
 
     def __repr__(self):
         return f"<User {self.email}>"
