@@ -298,39 +298,55 @@ async def list_users(createdBy: str, session: sessionInstance):
     try:
         print(f"Fetching users for creator: {createdBy}")
         
-        # Get the creator's organization
-        statement = select(User).where(User.email == createdBy)
-        creator_result = await session.execute(statement)
+        # First get the creator's user record
+        creator_query = select(User).where(User.email == createdBy)
+        creator_result = await session.execute(creator_query)
         creator = creator_result.scalars().first()
         
         if not creator:
             print(f"Creator not found: {createdBy}")
             return JSONResponse(
-                content={"users": []},  # Return empty array instead of error
+                content={"users": []},
                 status_code=status.HTTP_200_OK
             )
 
-        print(f"Found creator's organization: {creator.organizationId}")
-
-        # Query users from the same organization
-        query = select(User).where(User.organizationId == creator.organizationId)
-        result = await session.execute(query)
-        users = result.scalars().all()
+        # Get creator's organization through UserOrganization table
+        org_query = select(UserOrganization).where(UserOrganization.user_id == creator.id)
+        org_result = await session.execute(org_query)
+        user_org = org_result.scalars().first()
         
-        print(f"Found {len(list(users)) if users else 0} users")
+        if not user_org:
+            print(f"No organization found for user: {createdBy}")
+            return JSONResponse(
+                content={"users": []},
+                status_code=status.HTTP_200_OK
+            )
+        
+        print(f"Found creator's organization: {user_org.organization_id}")
+
+        # Get all users in the same organization through UserOrganization table
+        org_users_query = (
+            select(User)
+            .join(UserOrganization, User.id == UserOrganization.user_id)
+            .where(UserOrganization.organization_id == user_org.organization_id)
+        )
+        users_result = await session.execute(org_users_query)
+        users = users_result.scalars().all()
+        
+        print(f"Found {len(list(users)) if users else 0} users in organization")
         
         # Format user data for response
         user_list = [{
-            "id": str(user.id),  # Convert UUID to string
+            "id": str(user.id),
             "email": user.email,
             "firstname": user.firstname or "",
             "lastname": user.lastname or "",
             "role": user.role if user.role in ["Admin", "Editor", "Reader"] else "Reader",
             "status": "Active",  # Default to Active as per frontend logic
-            "provider": user.provider.value if user.provider else None,
-            "organizationId": user.organizationId or "",
-            "image": user.image or None,
-            "email_verified": bool(user.email_verified)  # Ensure boolean type
+            "provider": user.provider.value if user.provider else "CREDENTIALS",
+            "organizationId": str(user_org.organization_id),  # Use the actual organization ID
+            "image": user.image or "",
+            "email_verified": bool(user.email_verified)
         } for user in users]
         
         print("Sending response with users:", user_list)
@@ -347,54 +363,6 @@ async def list_users(createdBy: str, session: sessionInstance):
             content={"message": f"Error fetching users: {str(e)}"},
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
         )
-
-# @auth_router.get("/listusers")
-# async def list_users(createdBy: str = Query(...), session: sessionInstance = Depends()):
-#     """
-#     Fetch all users belonging to the same organization as the logged-in user.
-#     """
-#     try:
-#         # Get logged-in user by email
-#         result = await session.execute(select(User).where(User.email == createdBy))
-#         creator = result.scalars().first()
-
-#         if not creator:
-#             return JSONResponse(
-#                 content={"message": "Creator not found"},
-#                 status_code=status.HTTP_404_NOT_FOUND
-#             )
-
-#         # Fetch users from same organization
-#         users_query = await session.execute(
-#             select(User).where(User.organizationId == creator.organizationId)
-#         )
-#         users = users_query.scalars().all()
-
-#         # Build response
-#         response_data = [
-#             {
-#                 "id": str(u.id),
-#                 "email": u.email,
-#                 "firstName": u.firstname,
-#                 "lastName": u.lastname,
-#                 "role": u.role,
-#                 "status": u.status,
-#                 "provider": u.provider.value if u.provider else None,
-#                 "organizationId": u.organizationId,
-#                 "image": u.image,
-#                 "email_verified": u.email_verified,
-#             }
-#             for u in users
-#         ]
-
-#         return JSONResponse(content=response_data, status_code=status.HTTP_200_OK)
-
-#     except Exception as e:
-#         print(f"Error fetching users: {e}")
-#         return JSONResponse(
-#             content={"message": "Error fetching users"},
-#             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
-#         )
 
 @auth_router.post("/createuser")
 async def create_user(user: User, session: sessionInstance):
@@ -418,20 +386,48 @@ async def create_user(user: User, session: sessionInstance):
         return JSONResponse(content={"message": f"Error creating user. {e}"}, status_code=status.HTTP_400_BAD_REQUEST)
     
 @auth_router.post("/addusers")
-async def add_user(user: User, session: sessionInstance):
-    user_data = await auth_service.get_user_by_email(user.email, session)
+async def add_user(user: User, session: sessionInstance, current_user: current_user_data):
     try:
-        if not user_data:
-            # Create a new user in the database (you may want to create a user model for this)
-            user = await auth_service.create_user(user, session)
-            return JSONResponse(content={"message": "User created successfully.","user": user_data }, status_code=status.HTTP_201_CREATED)
-        else:
-            return JSONResponse(content={"message": "Error creating user."}, status_code=status.HTTP_400_BAD_REQUEST)
-        return JSONResponse(content={"message": "User already exists."}, status_code=status.HTTP_400_BAD_REQUEST)
-    except Exception as e:
-        return JSONResponse(content={"message": f"Error creating user. {e}"}, status_code=status.HTTP_400_BAD_REQUEST)
-    
+        # First check if the user already exists
+        existing_user = await auth_service.get_user_by_email(user.email, session)
+        if existing_user:
+            return JSONResponse(content={"message": "User already exists."}, status_code=status.HTTP_400_BAD_REQUEST)
 
+        # Since we're using current_user, we already have the creator's info
+        creator = await auth_service.get_user_by_email(current_user.email, session)
+        if not creator:
+            return JSONResponse(content={"message": "Creator account not found."}, status_code=status.HTTP_404_NOT_FOUND)
+
+        # Get creator's organization
+        org_query = select(UserOrganization).where(UserOrganization.user_id == creator.id)
+        org_result = await session.execute(org_query)
+        user_org = org_result.scalars().first()
+        
+        if not user_org:
+            return JSONResponse(content={"message": "Creator's organization not found."}, status_code=status.HTTP_404_NOT_FOUND)
+
+        # Create the new user
+        new_user = await auth_service.create_user(user, session)
+        if not new_user:
+            return JSONResponse(content={"message": "Error creating user."}, status_code=status.HTTP_400_BAD_REQUEST)
+
+        # Add new user to the same organization
+        new_user_org = UserOrganization(user_id=new_user.id, organization_id=user_org.organization_id)
+        session.add(new_user_org)
+        await session.commit()
+
+        # Return success message with refresh flag
+        return JSONResponse(
+            content={
+                "message": "User created successfully.",
+                "shouldRefresh": True,
+                "refreshPath": "/users"
+            }, 
+            status_code=status.HTTP_201_CREATED
+        )
+        
+    except Exception as e:
+        return JSONResponse(content={"message": f"Error creating user: {str(e)}"}, status_code=status.HTTP_400_BAD_REQUEST)
 
 @auth_router.post("/saveuserorganization")
 async def create_user_organization(org: UserOrganizationModel, session: sessionInstance, user: current_user_data):
