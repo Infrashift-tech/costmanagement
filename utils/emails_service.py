@@ -1,26 +1,37 @@
-import os
 import smtplib
 from email.message import EmailMessage
-from dotenv import load_dotenv
-from pathlib import Path
+from sqlalchemy import select
+from sqlmodel.ext.asyncio.session import AsyncSession
 
-# Load .env
-ENV_PATH = Path(__file__).resolve().parents[1] / ".env"
-load_dotenv(dotenv_path=ENV_PATH)
-
-SMTP_SERVER = "smtp.gmail.com"
-SMTP_PORT = 587
-SMTP_USERNAME = os.getenv("SMTP_USERNAME")
-SMTP_PASSWORD = os.getenv("SMTP_PASSWORD")
+from src.db.smtp_settings import SmtpSettings
 
 
-def send_email(to_email: str, invite_link: str):
-    if not SMTP_USERNAME or not SMTP_PASSWORD:
-        raise RuntimeError("SMTP credentials missing")
+async def send_email(
+    session: AsyncSession,
+    to_email: str,
+    invite_link: str,
+    organization_id: str | None = None
+):
+    """
+    Fetch SMTP config from DB and send email
+    """
 
+    # 1️⃣ Fetch active SMTP config
+    query = select(SmtpSettings).where(SmtpSettings.is_active == True)
+
+    if organization_id:
+        query = query.where(SmtpSettings.organizationId == organization_id)
+
+    result = await session.execute(query)
+    smtp_config = result.scalars().first()
+
+    if not smtp_config:
+        raise RuntimeError("No active SMTP configuration found in database")
+
+    # 2️⃣ Build email
     msg = EmailMessage()
     msg["Subject"] = "You are invited"
-    msg["From"] = SMTP_USERNAME
+    msg["From"] = smtp_config.smtp_username
     msg["To"] = to_email
 
     msg.set_content(
@@ -29,14 +40,18 @@ Hi,
 
 You have been invited.
 
-Click here to join:
+Click the link below to join:
 {invite_link}
 
 Thanks
 """
     )
 
-    with smtplib.SMTP(SMTP_SERVER, SMTP_PORT) as server:
+    # 3️⃣ Send email using DB SMTP config
+    with smtplib.SMTP(smtp_config.smtp_server, smtp_config.smtp_port) as server:
         server.starttls()
-        server.login(SMTP_USERNAME, SMTP_PASSWORD)
+        server.login(
+            smtp_config.smtp_username,
+            smtp_config.smtp_password
+        )
         server.send_message(msg)
